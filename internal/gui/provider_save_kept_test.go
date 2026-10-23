@@ -67,6 +67,7 @@ func TestProviderSaveKeepsWhatTheEditorDoesntShow(t *testing.T) {
 	post(`{"id":"relay","name":"Relay","key":"sk-r","chat":"http://127.0.0.1:1/v1","icon":"generic","new":true}`)
 	r, _ := provider.Find("relay")
 	r.Family, r.Website, r.KeysURL = "relays", "https://relay.example.com", "https://relay.example.com/keys"
+	r.ImageTask = &provider.ImageTask{IDPath: "task_id", ResultURL: "tasks/{id}", StartField: "async"}
 	if err := provider.Save(*r); err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +75,8 @@ func TestProviderSaveKeepsWhatTheEditorDoesntShow(t *testing.T) {
 	post(`{"id":"relay","from":"relay","name":"Relay","key":"","chat":"http://127.0.0.1:1/v1","icon":"generic","balanceURL":"","balancePath":"","modelsURL":"","models":[],"headers":{}}`)
 	if got := keptOf("relay"); got != want {
 		t.Errorf("custom editor Save:\n got %+v\nwant %+v", got, want)
+	}
+	if saved, err := provider.Find("relay"); err != nil || saved.ImageTask == nil || *saved.ImageTask != *r.ImageTask {
+		t.Fatalf("editor lost image task: %+v, %v", saved, err)
 	}
 }

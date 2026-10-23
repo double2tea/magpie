@@ -989,6 +989,10 @@ func (s *Server) sendAs(ctx context.Context, p provider.Provider, method, url, c
 
 // sendWith is sendAs with headers of the vendor's own besides.
 func (s *Server) sendWith(ctx context.Context, p provider.Provider, method, url, contentType string, body []byte, sign bool, extra http.Header) ([]byte, int, error) {
+	return s.sendWithClient(ctx, s.client, p, method, url, contentType, body, sign, extra)
+}
+
+func (s *Server) sendWithClient(ctx context.Context, client *http.Client, p provider.Provider, method, url, contentType string, body []byte, sign bool, extra http.Header) ([]byte, int, error) {
 	ctx = s.metered(p.Via(ctx), p, "") // counted against its MaxRPM (rpm.go)
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
@@ -1025,7 +1029,7 @@ func (s *Server) sendWith(ctx context.Context, p provider.Provider, method, url,
 		req.Header[k] = v
 	}
 	asked := time.Now()
-	res, err := p.Do(s.client, req) // a plugin's through the plugin
+	res, err := p.Do(client, req) // a plugin's through the plugin
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, 504, fmt.Errorf("%s didn't answer in %s", p.Name, givenTo(ctx, asked))
@@ -1171,6 +1175,9 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 		body, _ = json.Marshal(req)
 	} else if len(d.Images) == 0 {
 		req := map[string]any{"model": model, "prompt": d.Prompt, "n": d.N}
+		if p.ImageTask != nil && p.ImageTask.StartField != "" {
+			req[p.ImageTask.StartField] = true
+		}
 		for k, v := range map[string]string{"size": d.Size, "quality": d.Quality, "background": d.Background, "output_format": d.Format} {
 			if v != "" {
 				req[k] = v
@@ -1243,6 +1250,12 @@ func (s *Server) drawImages(ctx context.Context, p provider.Provider, model stri
 	b, code, err := s.send(ctx, p, url, ct, body, true)
 	if err != nil {
 		return drawn{}, code, err
+	}
+	if p.ImageTask != nil {
+		b, code, err = s.awaitImageTask(ctx, p, base, b)
+		if err != nil {
+			return drawn{}, code, err
+		}
 	}
 	return readImagesAnswer(p, url, b, code)
 }

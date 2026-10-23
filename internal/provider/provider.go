@@ -355,6 +355,9 @@ type Provider struct {
 	// that lists them away from the base URL requests go to (Xiaomi MiMo's
 	// plans are served at their own hosts, the list at api.xiaomimimo.com).
 	ModelsURL string `json:"modelsURL,omitempty"`
+	// ImageTask configures a relay whose OpenAI images endpoint starts a task
+	// instead of returning images. Poll requests use this provider's key.
+	ImageTask *ImageTask `json:"imageTask,omitempty"`
 
 	// Models the user chose to expose. Empty means "the preset's picks, or
 	// everything the vendor lists when that list is short" — unless NoModels.
@@ -639,6 +642,10 @@ func (p Provider) clone() Provider {
 		v := *p.Vertex
 		p.Vertex = &v
 	}
+	if p.ImageTask != nil {
+		v := *p.ImageTask
+		p.ImageTask = &v
+	}
 	return p // Account, the sign-in's runtime, stays shared
 }
 
@@ -795,6 +802,9 @@ func Save(p Provider) error {
 		return errAutoID
 	}
 	if err := settings.CheckProxy(p.Proxy); err != nil {
+		return err
+	}
+	if err := p.ImageTask.Check(p); err != nil {
 		return err
 	}
 	if err := checkAccountProxies(p.AccountProxies); err != nil {
@@ -1020,6 +1030,10 @@ func AddCopy(p Provider, from string) (string, error) {
 	p.Unredacted = p.Unredacted || src.Unredacted
 	p.NativeCompaction = p.NativeCompaction || src.NativeCompaction
 	p.PassUserAgent = p.PassUserAgent || src.PassUserAgent
+	if p.ImageTask == nil && src.ImageTask != nil {
+		v := *src.ImageTask
+		p.ImageTask = &v
+	}
 	if p.Website == "" {
 		p.Website = src.Website
 	}

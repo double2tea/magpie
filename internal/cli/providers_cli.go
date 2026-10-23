@@ -31,7 +31,7 @@ const providerUsage = `usage:
   magpie provider <id>                    show one provider and its models
   magpie provider add <preset> <key>      add a preset vendor   e.g. magpie provider add deepseek sk-…
                                           again, it adds another (deepseek-2); k=v pairs too: id, name, header.X-Foo
-  magpie provider add <name> k=v…         add a custom vendor   k: url, anthropic, responses, gemini, decide, key, models, catalog, icon, header.X-Foo, balance, balance.path, balance.method, balance.token, models.url, search, user-agent,
+  magpie provider add <name> k=v…         add a custom vendor   k: url, anthropic, responses, gemini, decide, key, models, catalog, icon, header.X-Foo, balance, balance.path, balance.method, balance.token, models.url, image-task.*, search, user-agent,
                                           access.key, access.secret (a Volcengine access key, or a Tencent Cloud SecretId and SecretKey, for its plan's windows)
   magpie provider set <id> k=v…           change a provider's settings, with the same k=v pairs as add;
                                           codex=as-sent sends Codex's Responses requests as Codex sent them
@@ -113,6 +113,10 @@ const providerUsage = `usage:
                                    (a System One API, POST …/systemone: it routes groups, its models are never an agent's)
        magpie provider add anthropic sk-… id=anthropic-ws2 name="Anthropic WS2" header.anthropic-workspace-id=wrkspc_…
        magpie provider set my-relay models.url=https://relay.example.com/api/models catalog=
+       magpie provider set my-relay image-task.id=task_id image-task.result-url=tasks/{id} image-task.start-field=async
+       magpie provider set my-relay image-task=off
+                                   (an images API returning a task id: add async=true, poll GET tasks/<id> until data arrives;
+                                    status-url and status choose a separate status endpoint, result and image map other JSON replies)
        magpie provider set my-relay search=yes
                                    (the relay answers Claude Code's WebSearch and Codex's web_search itself:
                                     those go to it as sent, not through magpie's own search)
@@ -1040,6 +1044,37 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 			p.SecretAccessKey = v
 		case "models.url":
 			p.ModelsURL = v
+		case "image-task":
+			if v != "off" {
+				return fmt.Errorf("image-task needs off to disable it")
+			}
+			p.ImageTask = nil
+		case "image-task.id", "image-task.status-url", "image-task.result-url", "image-task.status", "image-task.result", "image-task.image", "image-task.start-field", "image-task.interval":
+			if p.ImageTask == nil {
+				p.ImageTask = &provider.ImageTask{}
+			}
+			switch strings.ToLower(k) {
+			case "image-task.id":
+				p.ImageTask.IDPath = v
+			case "image-task.status-url":
+				p.ImageTask.StatusURL = v
+			case "image-task.result-url":
+				p.ImageTask.ResultURL = v
+			case "image-task.status":
+				p.ImageTask.StatusPath = v
+			case "image-task.result":
+				p.ImageTask.ResultPath = v
+			case "image-task.image":
+				p.ImageTask.ImagePath = v
+			case "image-task.start-field":
+				p.ImageTask.StartField = v
+			case "image-task.interval":
+				seconds, err := strconv.Atoi(v)
+				if err != nil {
+					return fmt.Errorf("image-task.interval needs seconds: %w", err)
+				}
+				p.ImageTask.Interval = seconds
+			}
 		case "codex":
 			// as-sent: Codex's requests go to it as Codex sent them, for
 			// a relay that checks they are Codex's own (#1758)

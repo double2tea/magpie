@@ -10,6 +10,28 @@ import (
 // user-agent=agent has a key+URL provider pass the agent's User-Agent on
 // (#1851), user-agent=magpie goes back to magpie's, and a signed-in
 // account, which goes as its own client, is refused it.
+func TestProviderImageTaskPairs(t *testing.T) {
+	p := provider.Provider{ID: "relay", Name: "Relay", Chat: "https://relay.example/v1", Key: "k"}
+	if err := applyPairs(&p, []string{"image-task.id=task_id", "image-task.result-url=tasks/{id}", "image-task.start-field=async", "image-task.interval=2"}); err != nil {
+		t.Fatal(err)
+	}
+	if p.ImageTask == nil || p.ImageTask.IDPath != "task_id" || p.ImageTask.ResultURL != "tasks/{id}" || p.ImageTask.StartField != "async" || p.ImageTask.Interval != 2 {
+		t.Fatalf("pairs: %+v", p.ImageTask)
+	}
+	if err := p.ImageTask.Check(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyPairs(&p, []string{"image-task.interval=abc"}); err == nil {
+		t.Fatal("invalid interval accepted")
+	}
+	if err := applyPairs(&p, []string{"image-task.start-field=model"}); err != nil || p.ImageTask.Check(p) == nil {
+		t.Fatal("request field override accepted")
+	}
+	if err := applyPairs(&p, []string{"image-task=off"}); err != nil || p.ImageTask != nil {
+		t.Fatalf("disable: %+v, %v", p.ImageTask, err)
+	}
+}
+
 func TestProviderUserAgentPair(t *testing.T) {
 	p := provider.Provider{ID: "plan", Name: "Plan", Chat: "https://plan.example/v1", Key: "k"}
 	if err := applyPairs(&p, []string{"user-agent=agent"}); err != nil || !p.PassUserAgent {
