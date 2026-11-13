@@ -100,6 +100,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -377,6 +378,9 @@ func Compile(spec, file string) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{Spec: spec, File: file, rt: moejs.NewRuntime(moejs.Options{})}
+	if err := a.rt.SetGlobal("magpie", map[string]string{"platform": runtime.GOOS}); err != nil {
+		return nil, err
+	}
 	if err := a.rt.SetGlobal("console", console(a)); err != nil {
 		return nil, err
 	}
