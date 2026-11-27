@@ -11,6 +11,13 @@ This page covers how a request is routed. Plugins that change requests and
 replies are in [Gateway middleware](gateway-middleware.md). Subscriptions
 served by a plugin are in [Provider and plugin ownership](provider-plugins.md).
 
+For `/v1/audio/speech`, a provider can send a JSON error under HTTP 200.
+The gateway checks JSON envelopes up to 1 MiB before sending the status. A
+recognized refusal enters the usual retry and accounting path. On the last
+try the client receives the provider's JSON with the failure status, so a
+binary audio client can read the provider's message and code. Audio and SSE
+continue to stream. See `speechRefusal` and `TestSpeechJSONRefusalKeepsProviderBody`.
+
 WorkBuddy and CodeBuddy Code's `X-Conversation-ID` is a native session header
 in `sessionHeaders` (`sessionOf`, `nativeSessionOf`, `conversationID` in
 [`gateway.go`](../../internal/gateway/gateway.go)). It keeps their requests

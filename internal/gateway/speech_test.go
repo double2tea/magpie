@@ -48,6 +48,15 @@ func (sp *speaker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req map[string]any
 	json.Unmarshal(body, &req)
 	switch {
+	case req["input"] == "detail quota":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		io.WriteString(w, `{"detail":{"message":"speech budget exhausted","code":"insufficient_quota"}}`)
+	case req["input"] == "missing voice":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		io.WriteString(w, `{"error":{"message":"voice_not_found: choose another voice","code":"voice_not_found"}}`)
+	case req["input"] == "quota fixture":
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		io.WriteString(w, speechQuotaBody)
 	case req["model"] == "refused":
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(400)
@@ -188,6 +197,54 @@ func TestSpeechStreamsAsItComes(t *testing.T) {
 	}
 	if len(recs) != 1 || recs[0].Operation != "speech" || recs[0].Input != 12 || recs[0].Output != 340 {
 		t.Fatalf("usage %+v", recs)
+	}
+}
+
+const speechQuotaBody = `{"error":{"message":"speech budget exhausted","code":"insufficient_quota"}}`
+
+func TestSpeechJSONRefusalKeepsProviderBody(t *testing.T) {
+	s, _ := speakerUp(t)
+	code, h, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"voice/gpt-4o-mini-tts","input":"quota fixture"}`)
+	if code < 400 || code >= 600 || string(got) != speechQuotaBody || h.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("%d %s %s", code, h.Get("Content-Type"), got)
+	}
+	recs := usage.Load(time.Time{})
+	if len(recs) != 1 || recs[0].Status != code {
+		t.Fatalf("usage %+v", recs)
+	}
+}
+
+func TestSpeechJSONRefusalShapesAndStatuses(t *testing.T) {
+	s, _ := speakerUp(t)
+	for _, tc := range []struct {
+		input, body string
+		code        int
+	}{
+		{"detail quota", `{"detail":{"message":"speech budget exhausted","code":"insufficient_quota"}}`, 429},
+		{"missing voice", `{"error":{"message":"voice_not_found: choose another voice","code":"voice_not_found"}}`, 400},
+	} {
+		code, _, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"voice/gpt-4o-mini-tts","input":"`+tc.input+`"}`)
+		if code != tc.code || string(got) != tc.body {
+			t.Fatalf("%s: %d %s", tc.input, code, got)
+		}
+	}
+}
+
+func TestSpeechRelayKeepsCorrectedRefusal(t *testing.T) {
+	s, _ := speakerUp(t)
+	body := `{"detail":{"message":"speech budget exhausted","code":"insufficient_quota"}}`
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusPaymentRequired)
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(up.Close)
+	if err := provider.Save(provider.Provider{ID: "office", Preset: provider.RemoteMagpiePreset, Name: "Office", Chat: up.URL + "/v1", Key: "key", Models: []string{"voice/tts"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"office/voice/tts","input":"hello"}`)
+	if code != http.StatusPaymentRequired || string(got) != body {
+		t.Fatalf("%d %s", code, got)
 	}
 }
 

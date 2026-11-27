@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -93,6 +94,71 @@ func (sp *speechRequest) answerType(got string) string {
 		return "audio/mpeg"
 	}
 	return got
+}
+
+// speechRefusal checks small JSON envelopes for a provider error before the
+// gateway commits a success status. Replay the inspected prefix. Audio
+// and event streams go directly to the caller.
+func speechRefusal(res *http.Response) ([]byte, int, string) {
+	mediaType, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
+		return nil, 0, ""
+	}
+	const limit = 1 << 20
+	if res.ContentLength > limit {
+		return nil, 0, ""
+	}
+	var prefix bytes.Buffer
+	reader := io.TeeReader(io.LimitReader(res.Body, limit+1), &prefix)
+	defer func() { res.Body = readCloser{io.MultiReader(&prefix, res.Body), res.Body} }()
+	decoder := json.NewDecoder(reader)
+	if token, _ := decoder.Token(); token != json.Delim('{') {
+		return nil, 0, ""
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		// Do not read the audio string, which may still be streaming.
+		if err != nil || key == "audio_data" {
+			return nil, 0, ""
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil {
+			return nil, 0, ""
+		}
+	}
+	if _, err := io.Copy(io.Discard, reader); err == nil && prefix.Len() <= limit {
+		if status, message, ok := speechErrorReply(prefix.Bytes()); ok {
+			return prefix.Bytes(), status, message
+		}
+	}
+	return nil, 0, ""
+}
+
+func speechErrorReply(envelope []byte) (int, string, bool) {
+	var body struct {
+		Error  json.RawMessage `json:"error"`
+		Detail json.RawMessage `json:"detail"`
+	}
+	if json.Unmarshal(envelope, &body) != nil {
+		return 0, "", false
+	}
+	if !carries(body.Error) && carries(body.Detail) {
+		body.Error = body.Detail
+		envelope, _ = json.Marshal(struct {
+			Error json.RawMessage `json:"error"`
+		}{body.Detail})
+	}
+	if status, message, ok := errorReply(envelope); ok {
+		var refusal struct {
+			Code string `json:"code"`
+		}
+		if status == http.StatusBadGateway && json.Unmarshal(body.Error, &refusal) == nil && refusal.Code == "voice_not_found" && namedStatusOf(body.Error) == 0 {
+			status = http.StatusBadRequest
+		}
+		return status, message, true
+	}
+	return 0, "", false
 }
 
 // streams: the answer is copied to the client as it comes.

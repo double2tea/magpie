@@ -304,9 +304,21 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 		var got string
 		var code int
 		var res *http.Response // a streamed answer, not read yet
+		var refusal []byte
 		var natIn, natOut int
 		if st, ok := req.(streamedRetrieval); ok && st.streams() && nat == nil {
 			res, b, got, code, err = s.retrieveOpen(ctx, c.p, provider.Chat, base+path, ctype, "", out)
+			if res != nil {
+				if body, status, message := speechRefusal(res); body != nil {
+					res.Body.Close()
+					res, refusal, code, err = nil, body, status, errors.New(message)
+				}
+			} else if c.p.IsRemoteMagpie() {
+				// A relay may already have corrected the status.
+				if _, _, ok := speechErrorReply(b); ok {
+					refusal = b
+				}
+			}
 		} else if nat != nil {
 			// whole, then put in the client's shape
 			if b, got, code, err = s.retrieveAs(ctx, c.p, nat.proto, nat.url, ctype, out); err == nil {
@@ -369,6 +381,12 @@ func (s *Server) serveRetrieval(w http.ResponseWriter, r *http.Request, path, op
 				msg += " (tried first: " + call.Fallback + ")"
 			}
 			heard.into(w.Header())
+			if refusal != nil {
+				w.Header().Set("Content-Type", got)
+				w.WriteHeader(code)
+				w.Write(refusal)
+				return
+			}
 			writeError(w, provider.Chat, code, msg)
 			return
 		}
